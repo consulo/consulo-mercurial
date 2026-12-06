@@ -24,7 +24,6 @@ import consulo.ui.MessageBoxes;
 import consulo.ui.annotation.RequiredUIAccess;
 import consulo.ui.layout.VerticalLayout;
 import consulo.util.collection.ContainerUtil;
-import consulo.util.lang.function.PairConsumer;
 import consulo.versionControlSystem.FilePath;
 import consulo.versionControlSystem.VcsException;
 import consulo.versionControlSystem.change.*;
@@ -53,10 +52,9 @@ import org.zmlx.hg4idea.repo.HgRepository;
 import org.zmlx.hg4idea.repo.HgRepositoryManager;
 import org.zmlx.hg4idea.util.HgUtil;
 
-import java.util.List;
 import java.util.*;
+import java.util.function.BiConsumer;
 
-import static consulo.util.lang.ObjectUtil.assertNotNull;
 import static org.zmlx.hg4idea.util.HgUtil.getRepositoryManager;
 
 public class HgCheckinEnvironment implements CheckinEnvironment {
@@ -70,9 +68,10 @@ public class HgCheckinEnvironment implements CheckinEnvironment {
     }
 
     @Override
+    @RequiredUIAccess
     public RefreshableOnComponent createAdditionalOptionsPanel(
         CheckinProjectPanel panel,
-        PairConsumer<Object, Object> additionalDataConsumer
+        BiConsumer<Object, Object> additionalDataConsumer
     ) {
         reset();
         return new HgCommitAdditionalComponent(myProject, panel);
@@ -168,7 +167,7 @@ public class HgCheckinEnvironment implements CheckinEnvironment {
         if (HgCommitAndPushExecutor.isPushAfterCommit(commitContext) && exceptions.isEmpty()) {
             List<HgRepository> preselectedRepositories = new ArrayList<>(repositoriesMap.keySet());
             Application application = myProject.getApplication();
-            application.invokeLater(
+            myProject.getUIAccess().giveLater(
                 () -> {
                     DistributedVersionControlHelper helper = application.getInstance(DistributedVersionControlHelper.class);
                     helper.showPushDialog(myProject, preselectedRepositories, HgUtil.getCurrentRepository(myProject));
@@ -309,7 +308,7 @@ public class HgCheckinEnvironment implements CheckinEnvironment {
 
         @RequiredUIAccess
         HgCommitAdditionalComponent(@Nonnull Project project, @Nonnull CheckinProjectPanel panel) {
-            HgVcs vcs = assertNotNull(HgVcs.getInstance(myProject));
+            HgVcs vcs = Objects.requireNonNull(HgVcs.getInstance(myProject));
 
             myAmend = new MyAmendComponent(project, getRepositoryManager(project), panel, HgLocalize.commitAmendQrefresh());
             myAmend.getComponent().setEnabled(vcs.getVersion().isAmendSupported());
@@ -339,6 +338,7 @@ public class HgCheckinEnvironment implements CheckinEnvironment {
         }
 
         @Override
+        @RequiredUIAccess
         public void refresh() {
             myAmend.refresh();
             restoreState();
@@ -368,6 +368,7 @@ public class HgCheckinEnvironment implements CheckinEnvironment {
         }
 
         private class MyAmendComponent extends AmendComponent {
+            @RequiredUIAccess
             public MyAmendComponent(
                 @Nonnull Project project,
                 @Nonnull HgRepositoryManager repoManager,
