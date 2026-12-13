@@ -13,6 +13,7 @@
 package org.zmlx.hg4idea.provider.commit;
 
 import consulo.application.Application;
+import consulo.disposer.Disposable;
 import consulo.application.progress.ProgressIndicator;
 import consulo.application.progress.Task;
 import consulo.localize.LocalizeValue;
@@ -29,9 +30,14 @@ import consulo.versionControlSystem.VcsException;
 import consulo.versionControlSystem.change.*;
 import consulo.versionControlSystem.checkin.CheckinEnvironment;
 import consulo.versionControlSystem.checkin.CheckinProjectPanel;
+import consulo.versionControlSystem.commit.AmendCommitAware;
+import consulo.versionControlSystem.commit.AmendCommitHandler;
+import consulo.versionControlSystem.commit.AmendCommitModeListener;
+import consulo.versionControlSystem.commit.CommitToAmend;
+import consulo.versionControlSystem.commit.EditedCommitDetails;
+import consulo.versionControlSystem.commit.ToggleAmendCommitOption;
 import consulo.versionControlSystem.distributed.DistributedVersionControlHelper;
 import consulo.versionControlSystem.distributed.DvcsUtil;
-import consulo.versionControlSystem.distributed.ui.AmendComponent;
 import consulo.versionControlSystem.ui.RefreshableOnComponent;
 import consulo.versionControlSystem.util.VcsUtil;
 import consulo.virtualFileSystem.VirtualFile;
@@ -49,18 +55,17 @@ import org.zmlx.hg4idea.execution.HgCommandExecutor;
 import org.zmlx.hg4idea.execution.HgCommandResult;
 import org.zmlx.hg4idea.provider.HgCurrentBinaryContentRevision;
 import org.zmlx.hg4idea.repo.HgRepository;
-import org.zmlx.hg4idea.repo.HgRepositoryManager;
 import org.zmlx.hg4idea.util.HgUtil;
 
 import java.util.*;
+import java.util.concurrent.CompletableFuture;
 import java.util.function.BiConsumer;
 
 import static org.zmlx.hg4idea.util.HgUtil.getRepositoryManager;
 
-public class HgCheckinEnvironment implements CheckinEnvironment {
+public class HgCheckinEnvironment implements CheckinEnvironment, AmendCommitAware {
     @Nonnull
     private final Project myProject;
-    private boolean myNextCommitAmend; // If true, the next commit is amended
     private boolean myShouldCommitSubrepos;
 
     public HgCheckinEnvironment(@Nonnull Project project) {
@@ -74,7 +79,7 @@ public class HgCheckinEnvironment implements CheckinEnvironment {
         BiConsumer<Object, Object> additionalDataConsumer
     ) {
         reset();
-        return new HgCommitAdditionalComponent(myProject, panel);
+        return new HgCommitAdditionalComponent(myProject, panel, ToggleAmendCommitOption.isAmendCommitOptionSupported(panel, this));
     }
 
     private void reset() {
@@ -98,6 +103,32 @@ public class HgCheckinEnvironment implements CheckinEnvironment {
     }
 
     @Override
+    public boolean isAmendCommitSupported() {
+        return getAmendService().isAmendCommitSupported();
+    }
+
+    @Override
+    public boolean isAmendSpecificCommitSupported() {
+        return getAmendService().isAmendSpecificCommitSupported();
+    }
+
+    @Override
+    @Nullable
+    public String getLastCommitMessage(@Nonnull VirtualFile root) {
+        return getAmendService().getLastCommitMessage(root);
+    }
+
+    @Override
+    public CompletableFuture<EditedCommitDetails> getAmendCommitDetails(VirtualFile root, CommitToAmend commitToAmend) {
+        return getAmendService().getAmendCommitDetails(root, commitToAmend);
+    }
+
+    @Nonnull
+    private HgAmendCommitService getAmendService() {
+        return myProject.getInstance(HgAmendCommitService.class);
+    }
+
+    @Override
     @RequiredUIAccess
     public List<VcsException> commit(
         List<Change> changes,
@@ -111,11 +142,13 @@ public class HgCheckinEnvironment implements CheckinEnvironment {
         List<VcsException> exceptions = new LinkedList<>();
         Map<HgRepository, Set<HgFile>> repositoriesMap = getFilesByRepository(changes);
         addRepositoriesWithoutChanges(repositoriesMap, HgCloseBranchExecutor.getCommitWithoutChangesRepositories(commitContext));
+        CommitToAmend mode = commitContext.getCommitToAmend();
+        boolean isAmend = !(mode instanceof CommitToAmend.None);
         for (Map.Entry<HgRepository, Set<HgFile>> entry : repositoriesMap.entrySet()) {
             HgRepository repo = entry.getKey();
             Set<HgFile> selectedFiles = entry.getValue();
-            HgCommitTypeCommand command = mqNewPatch ? new HgQNewCommand(myProject, repo, preparedComment, myNextCommitAmend) :
-                new HgCommitCommand(myProject, repo, preparedComment, myNextCommitAmend, closeBranch,
+            HgCommitTypeCommand command = mqNewPatch ? new HgQNewCommand(myProject, repo, preparedComment, isAmend) :
+                new HgCommitCommand(myProject, repo, preparedComment, isAmend, closeBranch,
                     myShouldCommitSubrepos && !selectedFiles.isEmpty()
                 );
 
@@ -298,62 +331,62 @@ public class HgCheckinEnvironment implements CheckinEnvironment {
     /**
      * Commit options for hg
      */
-    public class HgCommitAdditionalComponent implements RefreshableOnComponent {
+    public class HgCommitAdditionalComponent implements RefreshableOnComponent, AmendCommitModeListener, Disposable {
         @Nonnull
         private final VerticalLayout myPanel;
         @Nonnull
-        private final AmendComponent myAmend;
+        private final AmendCommitHandler myAmendHandler;
         @Nonnull
         private final CheckBox myCommitSubrepos;
+        @Nullable
+        private final ToggleAmendCommitOption myAmendOption;
 
         @RequiredUIAccess
-        HgCommitAdditionalComponent(@Nonnull Project project, @Nonnull CheckinProjectPanel panel) {
-            HgVcs vcs = Objects.requireNonNull(HgVcs.getInstance(myProject));
-
-            myAmend = new MyAmendComponent(project, getRepositoryManager(project), panel, HgLocalize.commitAmendQrefresh());
-            myAmend.getComponent().setEnabled(vcs.getVersion().isAmendSupported());
+        HgCommitAdditionalComponent(@Nonnull Project project, @Nonnull CheckinProjectPanel panel, boolean showAmendOption) {
+            myAmendHandler = panel.getCommitWorkflowHandler().getAmendCommitHandler();
 
             myCommitSubrepos = CheckBox.create(HgLocalize.commitSubrepos());
             myCommitSubrepos.setToolTipText(HgLocalize.commitSubreposTooltip());
             Collection<HgRepository> repos = HgActionUtil.collectRepositoriesFromFiles(getRepositoryManager(myProject), panel.getRoots());
             myCommitSubrepos.setVisible(ContainerUtil.exists(repos, HgRepository::hasSubrepos));
+            myCommitSubrepos.addValueListener(event -> updateAmendState(!Boolean.TRUE.equals(event.getValue())));
 
-            myCommitSubrepos.addValueListener(event -> updateExclusive(event.getValue(), myAmend.getCheckBox()));
-            myAmend.getCheckBox().addValueListener(event -> updateExclusive(event.getValue(), myCommitSubrepos));
+            myAmendOption = showAmendOption ? new ToggleAmendCommitOption(panel, this) : null;
+
+            myAmendHandler.addAmendCommitModeListener(this, this);
 
             myPanel = VerticalLayout.create();
-            myPanel.add(myAmend.getComponent());
+            if (myAmendOption != null) {
+                myPanel.add(myAmendOption.getComponent());
+            }
             myPanel.add(myCommitSubrepos);
         }
 
+        @Override
+        public void dispose() {
+        }
+
+        @Override
         @RequiredUIAccess
-        private void updateExclusive(@Nullable Boolean selected, @Nonnull CheckBox other) {
-            if (Boolean.TRUE.equals(selected)) {
-                other.setValue(false);
-                other.setEnabled(false);
-            }
-            else {
-                other.setEnabled(true);
-            }
+        public void amendCommitModeToggled() {
+            updateCommitSubreposState();
         }
 
         @Override
         @RequiredUIAccess
         public void refresh() {
-            myAmend.refresh();
             restoreState();
         }
 
         @Override
         public void saveState() {
-            myNextCommitAmend = isAmend();
             myShouldCommitSubrepos = myCommitSubrepos.getValueOrError();
         }
 
         @Override
+        @RequiredUIAccess
         public void restoreState() {
-            myNextCommitAmend = false;
-            myShouldCommitSubrepos = false;
+            updateCommitSubreposState();
         }
 
         @Nonnull
@@ -363,38 +396,28 @@ public class HgCheckinEnvironment implements CheckinEnvironment {
             return myPanel;
         }
 
-        public boolean isAmend() {
-            return myAmend.isAmend();
+        private boolean isAmend() {
+            return !(myAmendHandler.getCommitToAmend() instanceof CommitToAmend.None);
         }
 
-        private class MyAmendComponent extends AmendComponent {
-            @RequiredUIAccess
-            public MyAmendComponent(
-                @Nonnull Project project,
-                @Nonnull HgRepositoryManager repoManager,
-                @Nonnull CheckinProjectPanel panel,
-                @Nonnull LocalizeValue title
-            ) {
-                super(project, repoManager, panel, title);
-            }
+        @RequiredUIAccess
+        private void updateCommitSubreposState() {
+            boolean isAmendMode = isAmend();
 
-            @Nonnull
-            @Override
-            protected Set<VirtualFile> getVcsRoots(@Nonnull Collection<FilePath> filePaths) {
-                return HgUtil.hgRoots(myProject, filePaths);
+            myCommitSubrepos.setEnabled(!isAmendMode);
+            if (isAmendMode) {
+                myCommitSubrepos.setValue(false);
             }
+        }
 
-            @Nullable
-            @Override
-            protected String getLastCommitMessage(@Nonnull VirtualFile repo) throws VcsException {
-                HgCommandExecutor commandExecutor = new HgCommandExecutor(myProject);
-                List<String> args = new ArrayList<>();
-                args.add("-r");
-                args.add(".");
-                args.add("--template");
-                args.add("{desc}");
-                HgCommandResult result = commandExecutor.executeInCurrentThread(repo, "log", args);
-                return result == null ? "" : result.getRawOutput();
+        @RequiredUIAccess
+        private void updateAmendState(boolean enable) {
+            myAmendHandler.setAmendCommitModeTogglingEnabled(enable);
+            if (myAmendOption != null) {
+                myAmendOption.getComponent().setEnabled(enable);
+            }
+            if (!enable) {
+                myAmendHandler.setCommitToAmend(CommitToAmend.None.INSTANCE);
             }
         }
     }

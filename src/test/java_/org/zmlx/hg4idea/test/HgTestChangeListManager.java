@@ -80,9 +80,9 @@ public class HgTestChangeListManager {
     for (VirtualFile f : files) {
       changes.addAll(peer.getChangesIn(f));
     }
+    peer.editComment(peer.getDefaultChangeList().getName(), "A comment to a commit");
     final LocalChangeList list = peer.getDefaultChangeList();
     assertNotNull(list);
-    list.setComment("A comment to a commit");
     UIUtil.invokeAndWaitIfNeeded(new Runnable() {
       @Override
       public void run() {
