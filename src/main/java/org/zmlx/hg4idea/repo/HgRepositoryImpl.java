@@ -13,7 +13,6 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-
 package org.zmlx.hg4idea.repo;
 
 import consulo.application.Application;
@@ -23,7 +22,6 @@ import consulo.logging.Logger;
 import consulo.project.Project;
 import consulo.util.collection.ContainerUtil;
 import consulo.util.lang.StringUtil;
-import consulo.util.lang.function.Condition;
 import consulo.versionControlSystem.AbstractVcs;
 import consulo.versionControlSystem.change.ChangesViewManager;
 import consulo.versionControlSystem.distributed.repository.RepositoryImpl;
@@ -43,7 +41,6 @@ import org.zmlx.hg4idea.util.HgUtil;
 import java.util.*;
 
 public class HgRepositoryImpl extends RepositoryImpl implements HgRepository {
-
     private static final Logger LOG = Logger.getInstance(HgRepositoryImpl.class);
 
     @Nonnull
@@ -64,8 +61,7 @@ public class HgRepositoryImpl extends RepositoryImpl implements HgRepository {
 
 
     @SuppressWarnings("ConstantConditions")
-    private HgRepositoryImpl(@Nonnull VirtualFile rootDir, @Nonnull HgVcs vcs,
-                             @Nonnull Disposable parentDisposable) {
+    private HgRepositoryImpl(@Nonnull VirtualFile rootDir, @Nonnull HgVcs vcs, @Nonnull Disposable parentDisposable) {
         super(vcs.getProject(), rootDir, parentDisposable);
         myVcs = vcs;
         myHgDir = rootDir.findChild(HgUtil.DOT_HG);
@@ -79,8 +75,7 @@ public class HgRepositoryImpl extends RepositoryImpl implements HgRepository {
     }
 
     @Nonnull
-    public static HgRepository getInstance(@Nonnull VirtualFile root, @Nonnull Project project,
-                                           @Nonnull Disposable parentDisposable) {
+    public static HgRepository getInstance(@Nonnull VirtualFile root, @Nonnull Project project, @Nonnull Disposable parentDisposable) {
         HgVcs vcs = HgVcs.getInstance(project);
         if (vcs == null) {
             throw new IllegalArgumentException("Vcs not found for project " + project);
@@ -213,13 +208,8 @@ public class HgRepositoryImpl extends RepositoryImpl implements HgRepository {
     @Nonnull
     @Override
     public List<String> getUnappliedPatchNames() {
-        final List<String> appliedPatches = HgUtil.getNamesWithoutHashes(getMQAppliedPatches());
-        return ContainerUtil.filter(getAllPatchNames(), new Condition<String>() {
-            @Override
-            public boolean value(String s) {
-                return !appliedPatches.contains(s);
-            }
-        });
+        List<String> appliedPatches = HgUtil.getNamesWithoutHashes(getMQAppliedPatches());
+        return ContainerUtil.filter(getAllPatchNames(), s -> !appliedPatches.contains(s));
     }
 
     @Override
@@ -232,7 +222,7 @@ public class HgRepositoryImpl extends RepositoryImpl implements HgRepository {
         HgRepoInfo currentInfo = readRepoInfo();
         // update only if something changed!!!   if update every time - new log will be refreshed every time, too.
         // Then blinking and do not work properly;
-        final Project project = getProject();
+        Project project = getProject();
         if (!project.isDisposed() && !currentInfo.equals(myInfo)) {
             myInfo = currentInfo;
             HgCommandResult branchCommandResult = new HgBranchesCommand(project, getRoot()).collectBranches();
@@ -262,11 +252,20 @@ public class HgRepositoryImpl extends RepositoryImpl implements HgRepository {
     private HgRepoInfo readRepoInfo() {
         myIsFresh = myIsFresh && myReader.isFresh();
         //in GitRepositoryImpl there are temporary state object for reader fields storing! Todo Check;
-        return
-            new HgRepoInfo(myReader.readCurrentBranch(), myReader.readCurrentRevision(), myReader.readCurrentTipRevision(), myReader.readState(),
-                myReader.readBranches(),
-                myReader.readBookmarks(), myReader.readCurrentBookmark(), myReader.readTags(), myReader.readLocalTags(),
-                myReader.readSubrepos(), myReader.readMQAppliedPatches(), myReader.readMqPatchNames());
+        return new HgRepoInfo(
+            myReader.readCurrentBranch(),
+            myReader.readCurrentRevision(),
+            myReader.readCurrentTipRevision(),
+            myReader.readState(),
+            myReader.readBranches(),
+            myReader.readBookmarks(),
+            myReader.readCurrentBookmark(),
+            myReader.readTags(),
+            myReader.readLocalTags(),
+            myReader.readSubrepos(),
+            myReader.readMQAppliedPatches(),
+            myReader.readMqPatchNames()
+        );
     }
 
     @Override

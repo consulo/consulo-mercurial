@@ -12,12 +12,11 @@
 // limitations under the License.
 package org.zmlx.hg4idea.provider.update;
 
-import consulo.versionControlSystem.FilePath;
-import consulo.application.ApplicationManager;
+import consulo.application.Application;
 import consulo.project.Project;
 import consulo.util.collection.ContainerUtil;
-import consulo.util.lang.function.Condition;
 import consulo.versionControlSystem.AbstractVcsHelper;
+import consulo.versionControlSystem.FilePath;
 import consulo.versionControlSystem.update.FileGroup;
 import consulo.versionControlSystem.update.UpdatedFiles;
 import consulo.virtualFileSystem.VirtualFile;
@@ -36,65 +35,59 @@ import static consulo.versionControlSystem.distributed.DvcsUtil.findVirtualFiles
 import static consulo.versionControlSystem.distributed.DvcsUtil.sortVirtualFilesByPresentation;
 
 public final class HgConflictResolver {
+    @Nonnull
+    private final Project myProject;
+    private final UpdatedFiles updatedFiles;
 
-  @Nonnull
-  private final Project myProject;
-  private final UpdatedFiles updatedFiles;
+    public HgConflictResolver(@Nonnull Project project) {
+        this(project, null);
+    }
 
-  public HgConflictResolver(@Nonnull Project project) {
-    this(project, null);
-  }
+    public HgConflictResolver(@Nonnull Project project, UpdatedFiles updatedFiles) {
+        this.myProject = project;
+        this.updatedFiles = updatedFiles;
+    }
 
-  public HgConflictResolver(@Nonnull Project project, UpdatedFiles updatedFiles) {
-    this.myProject = project;
-    this.updatedFiles = updatedFiles;
-  }
+    public void resolve(VirtualFile repo) {
+        Map<HgFile, HgResolveStatusEnum> resolves = new HgResolveCommand(myProject).getListSynchronously(repo);
+        List<Path> conflictFiles = new ArrayList<>();
 
-  public void resolve(final VirtualFile repo) {
-    final Map<HgFile, HgResolveStatusEnum> resolves = new HgResolveCommand(myProject).getListSynchronously(repo);
-    final List<Path> conflictFiles = new ArrayList<>();
-
-    for (HgFile hgFile : resolves.keySet()) {
-      FilePath file = hgFile.toFilePath();
-      if (resolves.get(hgFile) == HgResolveStatusEnum.UNRESOLVED) {
-        Path path = file.getNioPath();
-        if (path != null) {
-          conflictFiles.add(path);
+        for (HgFile hgFile : resolves.keySet()) {
+            FilePath file = hgFile.toFilePath();
+            if (resolves.get(hgFile) == HgResolveStatusEnum.UNRESOLVED) {
+                Path path = file.getNioPath();
+                if (path != null) {
+                    conflictFiles.add(path);
+                }
+                updateUpdatedFiles(file, true);
+            }
+            else {
+                updateUpdatedFiles(file, false);
+            }
         }
-        updateUpdatedFiles(file, true);
-      }
-      else {
-        updateUpdatedFiles(file, false);
-      }
+        if (conflictFiles.isEmpty()) {
+            return;
+        }
+
+        HgVcs vcs = HgVcs.getInstance(myProject);
+        if (vcs == null) {
+            return;
+        }
+        List<VirtualFile> conflicts = sortVirtualFilesByPresentation(findVirtualFilesWithRefresh(conflictFiles));
+        Application.get().invokeAndWait(() -> AbstractVcsHelper.getInstance(myProject).showMergeDialog(conflicts, vcs.getMergeProvider()));
     }
-    if (conflictFiles.isEmpty()) return;
 
-    final HgVcs vcs = HgVcs.getInstance(myProject);
-    if (vcs == null) return;
-    final List<VirtualFile> conflicts = sortVirtualFilesByPresentation(findVirtualFilesWithRefresh(conflictFiles));
-    ApplicationManager.getApplication().invokeAndWait(new Runnable() {
-      public void run() {
-        AbstractVcsHelper.getInstance(myProject).showMergeDialog(conflicts, vcs.getMergeProvider());
-      }
-    });
-  }
-
-  private void updateUpdatedFiles(@Nonnull FilePath file, boolean unresolved) {
-    if (updatedFiles != null) {
-      updatedFiles.getGroupById(FileGroup.UPDATED_ID).remove(file.getPresentableUrl());
-      //TODO get the correct revision to pass to the UpdatedFiles
-      updatedFiles.getGroupById(unresolved ? FileGroup.MERGED_WITH_CONFLICT_ID : FileGroup.MERGED_ID)
-        .add(file.getPresentableUrl(), HgVcs.VCS_ID, null);
+    private void updateUpdatedFiles(@Nonnull FilePath file, boolean unresolved) {
+        if (updatedFiles != null) {
+            updatedFiles.getGroupById(FileGroup.UPDATED_ID).remove(file.getPresentableUrl());
+            //TODO get the correct revision to pass to the UpdatedFiles
+            updatedFiles.getGroupById(unresolved ? FileGroup.MERGED_WITH_CONFLICT_ID : FileGroup.MERGED_ID)
+                .add(file.getPresentableUrl(), HgVcs.VCS_ID, null);
+        }
     }
-  }
 
-  public static boolean hasConflicts(final Project project, VirtualFile repo) {
-    Map<HgFile, HgResolveStatusEnum> resolves = new HgResolveCommand(project).getListSynchronously(repo);
-    return ContainerUtil.exists(resolves.values(), new Condition<HgResolveStatusEnum>() {
-      @Override
-      public boolean value(HgResolveStatusEnum resolveStatus) {
-        return resolveStatus == HgResolveStatusEnum.UNRESOLVED;
-      }
-    });
-  }
+    public static boolean hasConflicts(Project project, VirtualFile repo) {
+        Map<HgFile, HgResolveStatusEnum> resolves = new HgResolveCommand(project).getListSynchronously(repo);
+        return ContainerUtil.exists(resolves.values(), resolveStatus -> resolveStatus == HgResolveStatusEnum.UNRESOLVED);
+    }
 }

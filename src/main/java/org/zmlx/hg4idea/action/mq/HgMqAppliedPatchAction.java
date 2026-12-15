@@ -15,28 +15,20 @@
  */
 package org.zmlx.hg4idea.action.mq;
 
-import jakarta.annotation.Nonnull;
-
-import consulo.util.lang.function.Condition;
 import consulo.util.collection.ContainerUtil;
 import consulo.versionControlSystem.log.Hash;
-import org.zmlx.hg4idea.HgNameWithHashInfo;
+import jakarta.annotation.Nonnull;
 import org.zmlx.hg4idea.action.HgLogSingleCommitAction;
 import org.zmlx.hg4idea.repo.HgRepository;
 
 public abstract class HgMqAppliedPatchAction extends HgLogSingleCommitAction {
 
-  @Override
-  protected boolean isEnabled(@Nonnull HgRepository repository, @Nonnull Hash commit) {
-    return super.isEnabled(repository, commit) && isAppliedPatch(repository, commit);
-  }
+    @Override
+    protected boolean isEnabled(@Nonnull HgRepository repository, @Nonnull Hash commit) {
+        return super.isEnabled(repository, commit) && isAppliedPatch(repository, commit);
+    }
 
-  public static boolean isAppliedPatch(@Nonnull HgRepository repository, @Nonnull final Hash hash) {
-    return ContainerUtil.exists(repository.getMQAppliedPatches(), new Condition<HgNameWithHashInfo>() {
-      @Override
-      public boolean value(HgNameWithHashInfo info) {
-        return info.getHash().equals(hash);
-      }
-    });
-  }
+    public static boolean isAppliedPatch(@Nonnull HgRepository repository, @Nonnull Hash hash) {
+        return ContainerUtil.exists(repository.getMQAppliedPatches(), info -> info.getHash().equals(hash));
+    }
 }

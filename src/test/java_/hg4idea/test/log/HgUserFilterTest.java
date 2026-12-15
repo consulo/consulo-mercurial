@@ -15,91 +15,81 @@
  */
 package hg4idea.test.log;
 
-import static com.intellij.dvcs.test.Executor.cd;
-import static com.intellij.dvcs.test.Executor.overwrite;
-import static hg4idea.test.HgExecutor.hg;
+import consulo.component.extension.Extensions;
+import consulo.project.Project;
+import consulo.util.collection.ContainerUtil;
+import consulo.versionControlSystem.log.VcsLogProvider;
+import consulo.versionControlSystem.log.VcsUser;
+import hg4idea.test.HgPlatformTest;
+import jakarta.annotation.Nonnull;
+import junit.framework.TestCase;
+import org.zmlx.hg4idea.HgVcs;
+import org.zmlx.hg4idea.command.HgWorkingCopyRevisionsCommand;
+import org.zmlx.hg4idea.log.HgLogProvider;
 
 import java.io.IOException;
 import java.util.Collections;
 import java.util.List;
 
-import jakarta.annotation.Nonnull;
-
-import consulo.project.Project;
-import consulo.util.collection.ContainerUtil;
-import consulo.util.lang.function.Condition;
-import consulo.versionControlSystem.log.VcsLogProvider;
-import consulo.versionControlSystem.log.VcsUser;
-import org.zmlx.hg4idea.HgVcs;
-import org.zmlx.hg4idea.command.HgWorkingCopyRevisionsCommand;
-import org.zmlx.hg4idea.log.HgLogProvider;
-import consulo.component.extension.Extensions;
-import com.intellij.vcs.log.VcsLogUserFilterTest;
-import consulo.ide.impl.idea.vcs.log.impl.VcsLogManager;
-import consulo.ide.impl.idea.vcs.log.util.VcsUserUtil;
-import hg4idea.test.HgPlatformTest;
-import junit.framework.TestCase;
+import static hg4idea.test.HgExecutor.hg;
 
 public abstract class HgUserFilterTest extends HgPlatformTest {
-  private VcsLogUserFilterTest myVcsLogUserFilterTest;
+    private VcsLogUserFilterTest myVcsLogUserFilterTest;
 
-  @Override
-  public void setUp() throws Exception {
-    super.setUp();
-    cd(myProject.getBaseDir());
+    @Override
+    public void setUp() throws Exception {
+        super.setUp();
+        cd(myProject.getBaseDir());
 
-    myVcsLogUserFilterTest = new VcsLogUserFilterTest(findLogProvider(myProject), myProject) {
-      @Nonnull
-      protected String commit(@Nonnull VcsUser user) throws IOException {
-        String file = "file.txt";
-        overwrite(file, "content" + Math.random());
-        myProject.getBaseDir().refresh(false, true);
-        hg("add " + file);
-        hg("commit -m ' Commit by " + user.getName() + "' --user '" + consulo.ide.impl.idea.vcs.log.util.VcsUserUtil.toExactString(user) + "'");
-        return new HgWorkingCopyRevisionsCommand(myProject).tip(myProject.getBaseDir()).getChangeset();
-      }
-    };
-  }
+        myVcsLogUserFilterTest = new VcsLogUserFilterTest(findLogProvider(myProject), myProject) {
+            @Nonnull
+            protected String commit(@Nonnull VcsUser user) throws IOException {
+                String file = "file.txt";
+                overwrite(file, "content" + Math.random());
+                myProject.getBaseDir().refresh(false, true);
+                hg("add " + file);
+                hg("commit -m ' Commit by " + user.getName() + "' --user '" + VcsUserUtil.toExactString(user) + "'");
+                return new HgWorkingCopyRevisionsCommand(myProject).tip(myProject.getBaseDir()).getChangeset();
+            }
+        };
+    }
 
-  @Override
-  protected void tearDown() throws Exception {
-    myVcsLogUserFilterTest = null;
-    super.tearDown();
-  }
+    @Override
+    protected void tearDown() throws Exception {
+        myVcsLogUserFilterTest = null;
+        super.tearDown();
+    }
 
-  public void testFullMatching() throws Exception {
-    myVcsLogUserFilterTest.testFullMatching();
-  }
+    public void testFullMatching() throws Exception {
+        myVcsLogUserFilterTest.testFullMatching();
+    }
 
-  public void testSynonyms() throws Exception {
-    myVcsLogUserFilterTest.testSynonyms(Collections.emptySet());
-  }
+    public void testSynonyms() throws Exception {
+        myVcsLogUserFilterTest.testSynonyms(Collections.emptySet());
+    }
 
-  public void testWeirdCharacters() throws Exception {
-    myVcsLogUserFilterTest.testWeirdCharacters();
-  }
+    public void testWeirdCharacters() throws Exception {
+        myVcsLogUserFilterTest.testWeirdCharacters();
+    }
 
-  public void testWeirdNames() throws Exception {
-    myVcsLogUserFilterTest.testWeirdNames();
-  }
+    public void testWeirdNames() throws Exception {
+        myVcsLogUserFilterTest.testWeirdNames();
+    }
 
-  public void testJeka() throws Exception {
-    myVcsLogUserFilterTest.testJeka();
-  }
+    public void testJeka() throws Exception {
+        myVcsLogUserFilterTest.testJeka();
+    }
 
-  public void testTurkishLocale() throws Exception {
-    myVcsLogUserFilterTest.testTurkishLocale();
-  }
+    public void testTurkishLocale() throws Exception {
+        myVcsLogUserFilterTest.testTurkishLocale();
+    }
 
-  public static HgLogProvider findLogProvider(@Nonnull Project project) {
-    List<VcsLogProvider> providers =
-      ContainerUtil.filter(Extensions.getExtensions(VcsLogManager.LOG_PROVIDER_EP, project), new Condition<VcsLogProvider>() {
-        @Override
-        public boolean value(VcsLogProvider provider) {
-          return provider.getSupportedVcs().equals(HgVcs.getKey());
-        }
-      });
-    TestCase.assertEquals("Incorrect number of HgLogProviders", 1, providers.size());
-    return (HgLogProvider)providers.get(0);
-  }
+    public static HgLogProvider findLogProvider(@Nonnull Project project) {
+        List<VcsLogProvider> providers = ContainerUtil.filter(
+            Extensions.getExtensions(VcsLogManager.LOG_PROVIDER_EP, project),
+            provider -> provider.getSupportedVcs().equals(HgVcs.getKey())
+        );
+        TestCase.assertEquals("Incorrect number of HgLogProviders", 1, providers.size());
+        return (HgLogProvider) providers.get(0);
+    }
 }
