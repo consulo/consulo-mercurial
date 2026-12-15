@@ -17,15 +17,13 @@ package org.zmlx.hg4idea.action.mq;
 
 import consulo.application.progress.ProgressIndicator;
 import consulo.application.progress.Task;
-import consulo.language.editor.CommonDataKeys;
 import consulo.project.Project;
+import consulo.ui.annotation.RequiredUIAccess;
 import consulo.ui.ex.action.AnActionEvent;
 import consulo.util.collection.ContainerUtil;
-import consulo.util.lang.function.Condition;
 import consulo.versionControlSystem.log.Hash;
 import consulo.versionControlSystem.log.VcsFullCommitDetails;
 import consulo.versionControlSystem.log.VcsLog;
-import consulo.versionControlSystem.log.VcsLogDataKeys;
 import jakarta.annotation.Nonnull;
 import org.zmlx.hg4idea.HgNameWithHashInfo;
 import org.zmlx.hg4idea.HgVcsMessages;
@@ -34,63 +32,61 @@ import org.zmlx.hg4idea.command.mq.HgQPopCommand;
 import org.zmlx.hg4idea.repo.HgRepository;
 
 import java.util.List;
-import java.util.function.Consumer;
 
 public class HgQGotoFromLogAction extends HgMqAppliedPatchAction {
+    protected void actionPerformed(@Nonnull HgRepository repository, @Nonnull VcsFullCommitDetails commit) {
+        Project project = repository.getProject();
+        List<Hash> parents = commit.getParents();
+        Hash parentHash = parents.isEmpty() ? null : parents.get(0);
 
-  protected void actionPerformed(@Nonnull final HgRepository repository, @Nonnull final VcsFullCommitDetails commit) {
-    final Project project = repository.getProject();
-    List<Hash> parents = commit.getParents();
-    final Hash parentHash = parents.isEmpty() ? null : parents.get(0);
+        HgNameWithHashInfo parentPatchName =
+            ContainerUtil.find(repository.getMQAppliedPatches(), info -> info.getHash().equals(parentHash));
+        new Task.Backgroundable(
+            project,
+            parentPatchName != null
+                ? HgVcsMessages.message("hg4idea.mq.progress.goto", parentPatchName)
+                : HgVcsMessages.message("hg4idea.mq.progress.pop")
+        ) {
+            @Override
+            public void run(@Nonnull ProgressIndicator indicator) {
+                if (parentPatchName != null) {
+                    new HgQGotoCommand(repository).executeInCurrentThread(parentPatchName.getName());
+                }
+                else {
+                    new HgQPopCommand(repository).executeInCurrentThread();
+                }
+            }
 
-    final HgNameWithHashInfo parentPatchName = ContainerUtil.find(repository.getMQAppliedPatches(), new Condition<HgNameWithHashInfo>() {
-      @Override
-      public boolean value(HgNameWithHashInfo info) {
-        return info.getHash().equals(parentHash);
-      }
-    });
-    new Task.Backgroundable(repository.getProject(), parentPatchName != null
-                                                     ? HgVcsMessages.message("hg4idea.mq.progress.goto", parentPatchName)
-                                                     : HgVcsMessages.message("hg4idea.mq.progress.pop")) {
+            @Override
+            @RequiredUIAccess
+            public void onSuccess() {
+                HgShowUnAppliedPatchesAction.showUnAppliedPatches(project, repository);
+            }
+        }.queue();
+    }
 
-      @Override
-      public void run(@Nonnull ProgressIndicator indicator) {
-        if (parentPatchName != null) {
-          new HgQGotoCommand(repository).executeInCurrentThread(parentPatchName.getName());
-        }
-        else {
-          new HgQPopCommand(repository).executeInCurrentThread();
-        }
-      }
+    @Override
+    protected void actionPerformed(@Nonnull HgRepository repository, @Nonnull Hash commit) {
+        throw new UnsupportedOperationException();
+    }
 
-      @Override
-      public void onSuccess() {
-        HgShowUnAppliedPatchesAction.showUnAppliedPatches(project, repository);
-      }
-    }.queue();
-  }
+    @Override
+    @RequiredUIAccess
+    public void actionPerformed(@Nonnull AnActionEvent e) {
+        Project project = e.getRequiredData(Project.KEY);
+        VcsLog log = e.getRequiredData(VcsLog.KEY);
 
-  @Override
-  protected void actionPerformed(@Nonnull HgRepository repository, @Nonnull Hash commit) {
-    throw new UnsupportedOperationException();
-  }
+        log.requestSelectedDetails(
+            selectedDetails -> {
+                VcsFullCommitDetails fullCommitDetails = ContainerUtil.getFirstItem(selectedDetails);
 
-  @Override
-  public void actionPerformed(@Nonnull AnActionEvent e) {
-    final Project project = e.getRequiredData(CommonDataKeys.PROJECT);
-    VcsLog log = e.getRequiredData(VcsLogDataKeys.VCS_LOG);
+                assert fullCommitDetails != null;
+                HgRepository repository = getRepositoryForRoot(project, fullCommitDetails.getRoot());
+                assert repository != null;
 
-    log.requestSelectedDetails(new Consumer<List<VcsFullCommitDetails>>() {
-      @Override
-      public void accept(List<VcsFullCommitDetails> selectedDetails) {
-        VcsFullCommitDetails fullCommitDetails = ContainerUtil.getFirstItem(selectedDetails);
-
-        assert fullCommitDetails != null;
-        final HgRepository repository = getRepositoryForRoot(project, fullCommitDetails.getRoot());
-        assert repository != null;
-
-        actionPerformed(repository, fullCommitDetails);
-      }
-    }, null);
-  }
+                actionPerformed(repository, fullCommitDetails);
+            },
+            null
+        );
+    }
 }
